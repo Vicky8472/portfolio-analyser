@@ -132,6 +132,7 @@ export function loadPortfolio(): StoredPortfolio | null {
       word_count: typeof meta.word_count === 'number' ? meta.word_count : 0,
       image_count: typeof meta.image_count === 'number' ? meta.image_count : 0,
       images_missing_alt: typeof meta.images_missing_alt === 'number' ? meta.images_missing_alt : 0,
+      images_decorative: typeof meta.images_decorative === 'number' ? meta.images_decorative : 0,
       has_nav: Boolean(meta.has_nav),
       html_lang: str(meta.html_lang),
       og_tags: (meta.og_tags && typeof meta.og_tags === 'object' ? meta.og_tags : {}) as Record<string, string>,

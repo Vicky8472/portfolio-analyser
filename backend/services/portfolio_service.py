@@ -207,8 +207,23 @@ def _extract(soup: BeautifulSoup, url: str) -> dict:
     links = [a.get("href", "") for a in anchors]
     link_texts = [t for t in (a.get_text(strip=True) for a in anchors) if t][:40]
 
+    # Three distinct alt states, deliberately not collapsed into one count:
+    #   attribute absent   -> genuinely missing, a real accessibility gap
+    #   alt=""             -> explicitly decorative, the WCAG-correct marker
+    #                         (technique H67) so screen readers skip the image
+    #   alt="   "          -> whitespace only; a mistake, not a decorative marker
+    # Counting alt="" as missing penalised sites for marking decoration
+    # correctly, which is the opposite of what the score should reward.
     images = soup.find_all("img")
-    imgs_no_alt = sum(1 for img in images if not (img.get("alt") or "").strip())
+    imgs_no_alt = 0
+    imgs_decorative = 0
+    for img in images:
+        if not img.has_attr("alt"):
+            imgs_no_alt += 1
+        elif img["alt"] == "":
+            imgs_decorative += 1
+        elif not img["alt"].strip():
+            imgs_no_alt += 1
 
     nav = bool(soup.find("nav"))
     html_tag = soup.find("html")
@@ -242,6 +257,7 @@ def _extract(soup: BeautifulSoup, url: str) -> dict:
         "profile_links": _classify_links(links, url),
         "image_count": len(images),
         "images_missing_alt": imgs_no_alt,
+        "images_decorative": imgs_decorative,
         "has_nav": nav,
         "html_lang": lang,
         "og_tags": og_tags,

@@ -508,12 +508,18 @@ def score_portfolio_accessibility(page: dict) -> int | None:
         return None
 
     points = 0.0
+    # Decorative images (alt="") are correctly marked and are excluded from the
+    # denominator — they are not images that need a description, so they can
+    # neither pass nor fail alt-text coverage.
     image_count = page.get("image_count", 0)
+    decorative = page.get("images_decorative", 0)
     missing_alt = page.get("images_missing_alt", 0)
-    if image_count > 0:
-        points += (1 - min(1.0, missing_alt / image_count)) * 40
+    meaningful_images = image_count - decorative
+    if meaningful_images > 0:
+        alt_coverage = (meaningful_images - missing_alt) / meaningful_images
     else:
-        points += 40  # no images cannot fail alt-text
+        alt_coverage = 1.0  # no images needing description cannot fail alt-text
+    points += max(0.0, min(1.0, alt_coverage)) * 40
 
     if (page.get("html_lang") or "").strip():
         points += 20

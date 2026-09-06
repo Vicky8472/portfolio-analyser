@@ -27,6 +27,9 @@ def _contradicts_measurements(text: str, page: dict) -> bool:
     lowered = text.lower()
 
     if re.search(r"\balt\b|alt text|alt attribute", lowered):
+        # images_missing_alt now counts only genuine gaps (absent attribute or
+        # whitespace-only). Images marked decorative with alt="" are correct and
+        # are not something the model may report as a missing description.
         if page.get("image_count", 0) > 0 and page.get("images_missing_alt", 0) == 0:
             return True
 
@@ -131,6 +134,7 @@ async def analyze_portfolio_endpoint(body: PortfolioRequest):
             "word_count": page["word_count"],
             "image_count": page["image_count"],
             "images_missing_alt": page["images_missing_alt"],
+            "images_decorative": page["images_decorative"],
             "has_nav": page["has_nav"],
             "html_lang": page["html_lang"],
             "og_tags": page["og_tags"],

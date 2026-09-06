@@ -102,7 +102,10 @@ export interface PortfolioMeta {
   title: string;
   word_count: number;
   image_count: number;
+  /** Genuine gaps only: alt attribute absent, or whitespace-only. */
   images_missing_alt: number;
+  /** Images correctly marked decorative with alt="". Not a gap. */
+  images_decorative: number;
   has_nav: boolean;
   html_lang: string;
   og_tags: Record<string, string>;

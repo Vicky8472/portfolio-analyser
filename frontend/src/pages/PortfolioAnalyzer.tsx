@@ -288,15 +288,18 @@ export default function PortfolioAnalyzer() {
             {result.meta && (
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
                 <h3 className="text-base font-semibold text-white mb-4">Page Metadata</h3>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                   <MetaStat icon={<FileText size={15} />} label="Word Count" value={result.meta.word_count.toLocaleString()} />
                   <MetaStat icon={<Image size={15} />} label="Images" value={result.meta.image_count} />
+                  {/* Genuine gaps only — images marked decorative with alt="" are
+                      correct and are counted separately, not penalised. */}
                   <MetaStat
                     icon={<Image size={15} />}
                     label="Missing Alt Text"
                     value={result.meta.images_missing_alt}
                     warn={result.meta.images_missing_alt > 0}
                   />
+                  <MetaStat icon={<Image size={15} />} label="Decorative Images" value={result.meta.images_decorative} />
                   <MetaStat icon={<Link size={15} />} label="Links" value={result.meta.link_count} />
                 </div>
                 {result.meta.title && (
