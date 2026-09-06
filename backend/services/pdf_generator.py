@@ -1,6 +1,8 @@
 from fpdf import FPDF
 from datetime import datetime
 
+from services import scoring
+
 PAGE_W = 210
 PAGE_H = 297
 MARGIN = 16
@@ -37,7 +39,9 @@ def _safe(text) -> str:
     return text.encode("latin-1", errors="replace").decode("latin-1")
 
 
-def _score_color(s: int) -> tuple[int, int, int]:
+def _score_color(s: int | None) -> tuple[int, int, int]:
+    if s is None:
+        return C_FAINT
     if s >= 75:
         return C_GREEN
     if s >= 50:
@@ -47,16 +51,38 @@ def _score_color(s: int) -> tuple[int, int, int]:
     return C_RED
 
 
-def _score_label(s: int) -> str:
-    if s >= 80:
-        return "Elite Developer Profile"
-    if s >= 65:
-        return "Strong Developer Profile"
-    if s >= 50:
-        return "Developing Profile"
-    if s >= 35:
-        return "Emerging Developer"
-    return "Profile Needs Attention"
+def _score_text(s: int | None) -> str:
+    """Unmeasured scores print as n/a. They are never rendered as 0."""
+    return "n/a" if s is None else str(s)
+
+
+# Labels come from services.scoring so the PDF, the dashboard and the API
+# cannot drift apart.
+_score_label = scoring.career_label
+
+
+def _rec_lines(items) -> list[str]:
+    """Flatten structured recommendations into printable lines.
+
+    Accepts both the {issue, recommendation, reason} shape and plain strings,
+    so a report rebuilt from an older stored analysis still renders.
+    """
+    lines: list[str] = []
+    for item in items or []:
+        if isinstance(item, str):
+            if item.strip():
+                lines.append(item.strip())
+            continue
+        if not isinstance(item, dict):
+            continue
+        text = (item.get("recommendation") or "").strip()
+        if not text:
+            continue
+        reason = (item.get("reason") or "").strip()
+        priority = (item.get("priority") or "").strip()
+        prefix = f"[{priority.upper()}] " if priority else ""
+        lines.append(f"{prefix}{text}" + (f" - {reason}" if reason else ""))
+    return lines
 
 
 class DevInsightPDF(FPDF):
@@ -112,10 +138,10 @@ class DevInsightPDF(FPDF):
             self.set_fill_color(*C_CARD)
             self.set_draw_color(*C_BORDER)
             self.rect(x, y, w, h, style="FD")
-            self.set_font("Helvetica", "B", 17)
+            self.set_font("Helvetica", "B", 17 if score is not None else 12)
             self.set_text_color(*color)
             self.set_xy(x, y + 4)
-            self.cell(w, 9, str(score), align="C")
+            self.cell(w, 9, _score_text(score), align="C")
             self.set_font("Helvetica", "", 7.5)
             self.set_text_color(*C_MUTED)
             self.set_xy(x, y + 15)
@@ -154,8 +180,8 @@ class DevInsightPDF(FPDF):
 
 def _module_section(pdf: DevInsightPDF, title: str, accent, scores: list[tuple[str, int]],
                      summary: str | None, strengths: list[str] | None,
-                     improvements: list[str] | None, improvements_label: str = "Improvements",
-                     extra_line: str | None = None):
+                     improvements: list | None, improvements_label: str = "Improvements",
+                     extra_line: str | None = None, notes: list[str] | None = None):
     # Keep a section's heading glued to at least its score row; break early if tight on room.
     if pdf.get_y() > PAGE_H - 90:
         pdf.add_page()
@@ -178,9 +204,17 @@ def _module_section(pdf: DevInsightPDF, title: str, accent, scores: list[tuple[s
         pdf.bullet_heading("Strengths", C_GREEN)
         pdf.bullet_list(strengths[:4], "+")
 
-    if improvements:
+    lines = _rec_lines(improvements)
+    if lines:
         pdf.bullet_heading(improvements_label, C_YELLOW)
-        pdf.bullet_list(improvements[:4], ">")
+        pdf.bullet_list(lines[:4], ">")
+    elif strengths:
+        # An empty list is a real result, not a rendering gap.
+        pdf.paragraph("No significant issue detected in this area.", color=C_MUTED)
+
+    if notes:
+        pdf.bullet_heading("Analysis limitations", C_FAINT)
+        pdf.bullet_list(notes[:3], "!", text_color=C_MUTED)
 
 
 def generate_report(data: dict) -> bytes:
@@ -188,15 +222,11 @@ def generate_report(data: dict) -> bytes:
     resume = data.get("resume")
     portfolio = data.get("portfolio")
 
-    pairs = []
-    if github:
-        pairs.append((github["overallScore"], 0.35))
-    if resume:
-        pairs.append((resume["overallScore"], 0.45))
-    if portfolio:
-        pairs.append((portfolio["overallScore"], 0.20))
-    total_w = sum(w for _, w in pairs)
-    career_score = round(sum(s * w for s, w in pairs) / total_w) if pairs else 0
+    # Weights live in services.scoring — the same source the dashboard reads
+    # from GET /api/config/scoring, so the two cannot diverge.
+    career_score = scoring.career_score(
+        {"github": github, "resume": resume, "portfolio": portfolio}
+    )
     done_count = sum(1 for x in [github, resume, portfolio] if x)
 
     pdf = DevInsightPDF(orientation="P", unit="mm", format="A4")
@@ -239,11 +269,11 @@ def generate_report(data: dict) -> bytes:
 
         module_scores = []
         if github:
-            module_scores.append(("GitHub", github["overallScore"]))
+            module_scores.append(("GitHub", github.get("overallScore")))
         if resume:
-            module_scores.append(("Resume", resume["overallScore"]))
+            module_scores.append(("Resume", resume.get("overallScore")))
         if portfolio:
-            module_scores.append(("Portfolio", portfolio["overallScore"]))
+            module_scores.append(("Portfolio", portfolio.get("overallScore")))
         pdf.score_row(module_scores)
     pdf.ln(4)
 
@@ -252,35 +282,51 @@ def generate_report(data: dict) -> bytes:
         _module_section(
             pdf, "GitHub Analysis", C_ACCENT,
             [
-                ("Profile", github.get("profileScore", 0)),
-                ("Repos", github.get("repositoryScore", 0)),
-                ("Docs", github.get("documentationScore", 0)),
-                ("Diversity", github.get("diversityScore", 0)),
+                ("Profile", github.get("profileScore")),
+                ("Repos", github.get("repositoryScore")),
+                ("Docs", github.get("documentationScore")),
+                ("Diversity", github.get("diversityScore")),
             ],
             github.get("summary"),
             github.get("strengths"),
             github.get("suggestions"),
+            improvements_label="Recommendations",
+            notes=github.get("evidenceNotes"),
         )
 
     if resume:
         _module_section(
             pdf, "Resume Analysis", C_BLUE,
             [
-                ("ATS", resume.get("atsScore", 0)),
-                ("Technical", resume.get("technicalScore", 0)),
-                ("Readability", resume.get("readabilityScore", 0)),
-                ("Grammar", resume.get("grammarScore", 0)),
+                ("ATS Content", resume.get("atsScore")),
+                ("Technical", resume.get("technicalScore")),
+                ("Readability", resume.get("readabilityScore")),
+                ("Grammar", resume.get("grammarScore")),
             ],
             resume.get("summary"),
             resume.get("strengths"),
             resume.get("improvements"),
+            improvements_label="Recommendations",
+            notes=resume.get("evidenceNotes"),
         )
+        # Only ever populated when a job description was supplied and the
+        # terms were verified absent in code.
         if resume.get("missingKeywords"):
-            pdf.bullet_heading("Missing Keywords", C_RED)
+            pdf.bullet_heading("Job description terms not found in resume", C_RED)
             pdf.set_font("Helvetica", "", 9)
             pdf.set_text_color(*C_MUTED)
             pdf.set_x(MARGIN)
-            pdf.multi_cell(CONTENT_W, 5.5, _safe(", ".join(resume["missingKeywords"][:8])))
+            pdf.multi_cell(CONTENT_W, 5.5, _safe(", ".join(resume["missingKeywords"][:12])))
+            pdf.ln(3)
+
+        keyword_suggestions = resume.get("keywordSuggestions") or []
+        if keyword_suggestions:
+            pdf.bullet_heading("Keyword suggestions (only if you have the experience)", C_YELLOW)
+            terms = [k.get("term", "") if isinstance(k, dict) else str(k) for k in keyword_suggestions]
+            pdf.set_font("Helvetica", "", 9)
+            pdf.set_text_color(*C_MUTED)
+            pdf.set_x(MARGIN)
+            pdf.multi_cell(CONTENT_W, 5.5, _safe(", ".join(t for t in terms if t)[:600]))
             pdf.ln(3)
 
     if portfolio:
@@ -288,16 +334,18 @@ def generate_report(data: dict) -> bytes:
         _module_section(
             pdf, "Portfolio Analysis", C_GREEN,
             [
-                ("UX", portfolio.get("uxScore", 0)),
-                ("Accessibility", portfolio.get("accessibilityScore", 0)),
-                ("SEO", portfolio.get("seoScore", 0)),
-                ("Content", portfolio.get("contentScore", 0)),
+                ("Structure", portfolio.get("uxScore")),
+                ("Accessibility", portfolio.get("accessibilityScore")),
+                ("SEO", portfolio.get("seoScore")),
+                ("Content", portfolio.get("contentScore")),
+                ("Career", portfolio.get("careerScore")),
             ],
             portfolio.get("summary"),
             portfolio.get("strengths"),
             portfolio.get("suggestions"),
             improvements_label="Recommendations",
             extra_line=url_line,
+            notes=portfolio.get("evidenceNotes"),
         )
 
     return bytes(pdf.output())

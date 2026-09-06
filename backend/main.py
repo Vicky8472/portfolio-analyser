@@ -22,13 +22,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-from routers import resume, github, portfolio, auth, report
+from routers import resume, github, portfolio, auth, report, config
 
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(resume.router, prefix="/api/analyze", tags=["resume"])
 app.include_router(github.router, prefix="/api/analyze", tags=["github"])
 app.include_router(portfolio.router, prefix="/api/analyze", tags=["portfolio"])
 app.include_router(report.router, prefix="/api", tags=["report"])
+app.include_router(config.router, prefix="/api", tags=["config"])
 
 
 @app.on_event("startup")

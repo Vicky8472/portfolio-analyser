@@ -1,30 +1,15 @@
 import { useState, useEffect, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, CheckCircle, AlertCircle, GitBranch, Users, BookOpen, Lightbulb, Star } from 'lucide-react';
+import { Search, AlertCircle, GitBranch, Users, BookOpen } from 'lucide-react';
 import AppShell from '../components/AppShell';
 import ScoreRing from '../components/ScoreRing';
+import {
+  EvidenceNotes, Panel, RecommendationIcon, RecommendationList, StrengthIcon, StrengthList,
+} from '../components/Findings';
 import { api } from '../services/api';
 import { saveGitHub, loadGitHub } from '../utils/analysisStore';
-
-interface GitHubResult {
-  overallScore: number;
-  profileScore: number;
-  repositoryScore: number;
-  documentationScore: number;
-  diversityScore: number;
-  summary: string;
-  strengths: string[];
-  suggestions: string[];
-  topRepos: { name: string; description: string; impact: string }[];
-  username: string;
-  name: string;
-  avatarUrl: string;
-  bio: string;
-  publicRepos: number;
-  followers: number;
-  languages: Record<string, number>;
-}
+import type { GitHubResult } from '../types';
 
 const LANG_COLORS: Record<string, string> = {
   TypeScript: '#3178c6', JavaScript: '#f7df1e', Python: '#3776ab',
@@ -41,7 +26,8 @@ const LOADING_STEPS = [
   'Generating suggestions…',
 ];
 
-function scoreColor(s: number) {
+function scoreColor(s: number | null) {
+  if (s === null) return '#334155';
   if (s >= 75) return '#34d399';
   if (s >= 50) return '#60a5fa';
   if (s >= 25) return '#f59e0b';
@@ -55,7 +41,7 @@ export default function GitHubAnalyzer() {
 
   const [username, setUsername] = useState(stored?.username ?? '');
   const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'error'>(stored ? 'success' : 'idle');
-  const [result, setResult] = useState<GitHubResult | null>(stored as GitHubResult | null);
+  const [result, setResult] = useState<GitHubResult | null>(stored);
   const [error, setError] = useState('');
   const [step, setStep] = useState(0);
 
@@ -77,7 +63,9 @@ export default function GitHubAnalyzer() {
     try {
       const data = await api.analyzeGitHub(username.trim()) as GitHubResult;
       saveGitHub(data);
-      setResult(data);
+      // Read back through the normaliser so a fresh result and a cached one
+      // take exactly the same defensive path.
+      setResult(loadGitHub() ?? data);
       setStatus('success');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Analysis failed. Please try again.');
@@ -231,7 +219,7 @@ export default function GitHubAnalyzer() {
                 <h3 className="text-lg font-semibold text-white">Score Breakdown</h3>
                 <div className="text-right">
                   <span className="text-3xl font-black" style={{ color: scoreColor(result.overallScore) }}>
-                    {result.overallScore}
+                    {result.overallScore ?? 'n/a'}
                   </span>
                   <span className="text-slate-500 text-lg"> / 100</span>
                 </div>
@@ -239,63 +227,47 @@ export default function GitHubAnalyzer() {
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-6 justify-items-center">
                 <ScoreRing score={result.profileScore} label="Profile" color={scoreColor(result.profileScore)} />
                 <ScoreRing score={result.repositoryScore} label="Repositories" color={scoreColor(result.repositoryScore)} />
-                <ScoreRing score={result.documentationScore} label="Documentation" color={scoreColor(result.documentationScore)} />
-                <ScoreRing score={result.diversityScore} label="Diversity" color={scoreColor(result.diversityScore)} />
+                <ScoreRing
+                  score={result.documentationScore}
+                  label="Documentation"
+                  color={scoreColor(result.documentationScore)}
+                  title={result.documentationScore === null ? 'README data could not be retrieved, so documentation was not scored' : undefined}
+                />
+                <ScoreRing
+                  score={result.diversityScore}
+                  label="Diversity"
+                  color={scoreColor(result.diversityScore)}
+                  title={result.diversityScore === null ? 'GitHub language byte data was unavailable, so diversity was not scored' : undefined}
+                />
               </div>
+              <p className="mt-5 text-[11px] text-slate-600 text-center">
+                Scores are computed from measured profile and repository data. Stars, forks and
+                followers are not part of any score.
+              </p>
               {result.summary && (
-                <p className="mt-6 text-slate-400 text-sm leading-relaxed border-t border-slate-800 pt-5">
+                <p className="mt-4 text-slate-400 text-sm leading-relaxed border-t border-slate-800 pt-5">
                   {result.summary}
                 </p>
               )}
             </div>
 
             <div className="grid md:grid-cols-2 gap-6">
-              {/* Suggestions */}
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
-                <div className="flex items-center gap-2 mb-4">
-                  <Lightbulb size={16} className="text-yellow-400" />
-                  <h3 className="text-base font-semibold text-white">Improvements</h3>
-                </div>
-                <ul className="space-y-3">
-                  {result.suggestions.map((s, i) => (
-                    <motion.li
-                      key={i}
-                      initial={{ opacity: 0, x: -10 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ delay: i * 0.07 }}
-                      className="flex items-start gap-2.5 text-sm text-slate-300"
-                    >
-                      <div className="w-5 h-5 rounded-full border border-slate-700 flex items-center justify-center flex-shrink-0 mt-0.5">
-                        <span className="text-xs text-slate-500">{i + 1}</span>
-                      </div>
-                      {s}
-                    </motion.li>
-                  ))}
-                </ul>
-              </div>
+              <Panel icon={<RecommendationIcon />} title="Recommendations">
+                <RecommendationList
+                  items={result.suggestions}
+                  emptyText="No significant issue detected in this profile."
+                />
+              </Panel>
 
-              {/* Strengths */}
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
-                <div className="flex items-center gap-2 mb-4">
-                  <Star size={16} className="text-emerald-400" />
-                  <h3 className="text-base font-semibold text-white">Strengths</h3>
-                </div>
-                <ul className="space-y-3">
-                  {result.strengths.map((s, i) => (
-                    <motion.li
-                      key={i}
-                      initial={{ opacity: 0, x: -10 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ delay: i * 0.07 }}
-                      className="flex items-start gap-2.5 text-sm text-slate-300"
-                    >
-                      <CheckCircle size={15} className="text-emerald-500 flex-shrink-0 mt-0.5" />
-                      {s}
-                    </motion.li>
-                  ))}
-                </ul>
-              </div>
+              <Panel icon={<StrengthIcon />} title="Strengths">
+                <StrengthList
+                  items={result.strengths}
+                  emptyText="No strengths could be established from the available evidence."
+                />
+              </Panel>
             </div>
+
+            <EvidenceNotes notes={result.evidenceNotes} />
 
             {/* Languages */}
             {totalLangs > 0 && (
@@ -303,6 +275,11 @@ export default function GitHubAnalyzer() {
                 <div className="flex items-center gap-2 mb-4">
                   <BookOpen size={16} className="text-blue-400" />
                   <h3 className="text-base font-semibold text-white">Language Distribution</h3>
+                  <span className="text-[11px] text-slate-500 ml-auto">
+                    {result.languageUnit === 'bytes'
+                      ? 'by code volume (bytes)'
+                      : 'by repository count — byte data unavailable'}
+                  </span>
                 </div>
                 <div className="space-y-3">
                   {Object.entries(result.languages)
@@ -334,24 +311,48 @@ export default function GitHubAnalyzer() {
             )}
 
             {/* Top repos */}
-            {result.topRepos?.length > 0 && (
+            {result.topRepos.length > 0 && (
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
-                <div className="flex items-center gap-2 mb-4">
+                <div className="flex items-center gap-2 mb-1">
                   <Users size={16} className="text-violet-400" />
                   <h3 className="text-base font-semibold text-white">Highlighted Repositories</h3>
                 </div>
+                <p className="text-[11px] text-slate-600 mb-4">
+                  Selected by documentation, completeness and activity — not by stars.
+                </p>
                 <div className="grid sm:grid-cols-2 gap-3">
                   {result.topRepos.slice(0, 4).map((repo, i) => (
                     <motion.div
-                      key={i}
+                      key={repo.name ?? i}
                       initial={{ opacity: 0, y: 10 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ delay: i * 0.08 }}
                       className="bg-slate-800/60 border border-slate-700/50 rounded-xl p-4"
                     >
-                      <p className="text-sm font-medium text-white mb-1">{repo.name}</p>
-                      <p className="text-xs text-slate-400 mb-2 leading-relaxed">{repo.description}</p>
-                      <p className="text-xs text-violet-400 italic">{repo.impact}</p>
+                      <div className="flex items-center gap-2 mb-1">
+                        {repo.url ? (
+                          <a href={repo.url} target="_blank" rel="noopener noreferrer"
+                             className="text-sm font-medium text-white hover:text-violet-300 transition-colors truncate">
+                            {repo.name}
+                          </a>
+                        ) : (
+                          <p className="text-sm font-medium text-white truncate">{repo.name}</p>
+                        )}
+                        {repo.language && (
+                          <span className="text-[10px] text-slate-500 border border-slate-700 rounded-full px-2 py-0.5 flex-shrink-0">
+                            {repo.language}
+                          </span>
+                        )}
+                      </div>
+                      {/* GitHub's own description, kept distinct from AI commentary. */}
+                      {repo.actualDescription && (
+                        <p className="text-xs text-slate-400 mb-2 leading-relaxed">{repo.actualDescription}</p>
+                      )}
+                      {repo.impact && (
+                        <p className="text-xs text-violet-400 italic">
+                          <span className="not-italic text-slate-600">AI: </span>{repo.impact}
+                        </p>
+                      )}
                     </motion.div>
                   ))}
                 </div>

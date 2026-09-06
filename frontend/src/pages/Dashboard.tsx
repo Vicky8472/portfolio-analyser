@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
@@ -14,35 +14,56 @@ import AppShell from '../components/AppShell';
 import ScoreRing from '../components/ScoreRing';
 import { useAuth } from '../context/AuthContext';
 import {
-  loadGitHub, loadResume, loadPortfolio, timeAgo,
+  loadGitHub, loadResume, loadPortfolio, timeAgo, collectActions,
   type StoredGitHub, type StoredResume, type StoredPortfolio,
 } from '../utils/analysisStore';
+import type { ScoringConfig } from '../types';
 
 const PENDING_DOWNLOAD_KEY = 'ds_pending_download';
 
-function scoreColor(s: number) {
+function scoreColor(s: number | null) {
+  if (s === null) return '#334155';
   if (s >= 75) return '#34d399';
   if (s >= 50) return '#60a5fa';
   if (s >= 25) return '#f59e0b';
   return '#f87171';
 }
 
-function careerScore(gh: StoredGitHub | null, re: StoredResume | null, po: StoredPortfolio | null): number {
+/**
+ * Fallback only. The authoritative weights and labels live in the backend
+ * (services/scoring.py) and are fetched from GET /api/config/scoring, which is
+ * the same source the PDF report uses. These values are used only if that
+ * request fails, so the dashboard still renders offline.
+ */
+const FALLBACK_CONFIG: ScoringConfig = {
+  weights: { github: 0.35, resume: 0.45, portfolio: 0.20 },
+  labels: [
+    { minScore: 80, label: 'Elite Developer Profile' },
+    { minScore: 65, label: 'Strong Developer Profile' },
+    { minScore: 50, label: 'Developing Profile' },
+    { minScore: 35, label: 'Emerging Developer' },
+    { minScore: 0, label: 'Profile Needs Attention' },
+  ],
+};
+
+function careerScore(
+  gh: StoredGitHub | null,
+  re: StoredResume | null,
+  po: StoredPortfolio | null,
+  weights: ScoringConfig['weights'],
+): number {
   const pairs: [number, number][] = [];
-  if (gh) pairs.push([gh.overallScore, 0.35]);
-  if (re) pairs.push([re.overallScore, 0.45]);
-  if (po) pairs.push([po.overallScore, 0.20]);
+  // An unmeasured overallScore is skipped, not counted as zero.
+  if (gh && gh.overallScore !== null) pairs.push([gh.overallScore, weights.github]);
+  if (re && re.overallScore !== null) pairs.push([re.overallScore, weights.resume]);
+  if (po && po.overallScore !== null) pairs.push([po.overallScore, weights.portfolio]);
   if (!pairs.length) return 0;
   const totalW = pairs.reduce((s, [, w]) => s + w, 0);
   return Math.round(pairs.reduce((s, [score, w]) => s + score * w, 0) / totalW);
 }
 
-function careerLabel(s: number) {
-  if (s >= 80) return 'Elite Developer Profile';
-  if (s >= 65) return 'Strong Developer Profile';
-  if (s >= 50) return 'Developing Profile';
-  if (s >= 35) return 'Emerging Developer';
-  return 'Profile Needs Attention';
+function careerLabel(s: number, labels: ScoringConfig['labels']) {
+  return labels.find(l => s >= l.minScore)?.label ?? labels[labels.length - 1]?.label ?? '';
 }
 
 function buildRadarData(gh: StoredGitHub | null, re: StoredResume | null, po: StoredPortfolio | null) {
@@ -53,48 +74,44 @@ function buildRadarData(gh: StoredGitHub | null, re: StoredResume | null, po: St
     { subject: 'ATS Ready', score: re?.atsScore ?? 0 },
     { subject: 'Technical', score: re?.technicalScore ?? 0 },
     { subject: 'Web Presence', score: po?.uxScore ?? 0 },
-    { subject: 'SEO & Content', score: po ? Math.round((po.seoScore + po.contentScore) / 2) : 0 },
+    { subject: 'Career Presence', score: po?.careerScore ?? 0 },
   ];
 }
 
 function buildBarData(gh: StoredGitHub | null, re: StoredResume | null, po: StoredPortfolio | null) {
-  const items: { name: string; score: number }[] = [];
-  if (gh) {
-    items.push({ name: 'GH Profile', score: gh.profileScore });
-    items.push({ name: 'Repositories', score: gh.repositoryScore });
-    items.push({ name: 'Docs', score: gh.documentationScore });
-    items.push({ name: 'Diversity', score: gh.diversityScore });
-  }
-  if (re) {
-    items.push({ name: 'ATS Score', score: re.atsScore });
-    items.push({ name: 'Technical', score: re.technicalScore });
-    items.push({ name: 'Readability', score: re.readabilityScore });
-    items.push({ name: 'Grammar', score: re.grammarScore });
-  }
-  if (po) {
-    items.push({ name: 'UX Design', score: po.uxScore });
-    items.push({ name: 'Accessibility', score: po.accessibilityScore });
-    items.push({ name: 'SEO', score: po.seoScore });
-    items.push({ name: 'Content', score: po.contentScore });
-  }
-  return items.sort((a, b) => b.score - a.score);
+  // Unmeasured dimensions are omitted entirely. Charting them as 0 would show
+  // "not measured" as "scored zero", which is exactly the confusion this
+  // rewrite exists to remove.
+  const candidates: [string, number | null][] = [
+    ...(gh ? [
+      ['GH Profile', gh.profileScore],
+      ['Repositories', gh.repositoryScore],
+      ['Docs', gh.documentationScore],
+      ['Diversity', gh.diversityScore],
+    ] as [string, number | null][] : []),
+    ...(re ? [
+      ['ATS Content', re.atsScore],
+      ['Technical', re.technicalScore],
+      ['Readability', re.readabilityScore],
+      ['Grammar', re.grammarScore],
+    ] as [string, number | null][] : []),
+    ...(po ? [
+      ['Structure', po.uxScore],
+      ['Accessibility', po.accessibilityScore],
+      ['SEO', po.seoScore],
+      ['Content', po.contentScore],
+      ['Career', po.careerScore],
+    ] as [string, number | null][] : []),
+  ];
+
+  return candidates
+    .filter((entry): entry is [string, number] => entry[1] !== null)
+    .map(([name, score]) => ({ name, score }))
+    .sort((a, b) => b.score - a.score);
 }
 
-function buildActions(gh: StoredGitHub | null, re: StoredResume | null, po: StoredPortfolio | null) {
-  const modules = [
-    { data: gh, label: 'GitHub', items: gh?.suggestions ?? [], color: 'violet' },
-    { data: re, label: 'Resume', items: re?.improvements ?? [], color: 'blue' },
-    { data: po, label: 'Portfolio', items: po?.suggestions ?? [], color: 'emerald' },
-  ]
-    .filter(m => m.data)
-    .sort((a, b) => (a.data!.overallScore) - (b.data!.overallScore));
-
-  const actions: { text: string; label: string; color: string }[] = [];
-  for (const m of modules) {
-    m.items.slice(0, 2).forEach(text => actions.push({ text, label: m.label, color: m.color }));
-  }
-  return actions.slice(0, 6);
-}
+// Priority actions now come from collectActions(), which ranks by each
+// recommendation's own priority instead of by its position in the array.
 
 const BADGE_COLORS: Record<string, string> = {
   violet: 'bg-violet-500/10 border-violet-500/20 text-violet-400',
@@ -148,6 +165,16 @@ export default function Dashboard() {
   const resume = loadResume();
   const portfolio = loadPortfolio();
   const [downloading, setDownloading] = useState(false);
+  // Weights come from the backend so the dashboard and the PDF report agree.
+  const [config, setConfig] = useState<ScoringConfig>(FALLBACK_CONFIG);
+
+  useEffect(() => {
+    let active = true;
+    api.scoringConfig()
+      .then(cfg => { if (active && cfg?.weights) setConfig(cfg); })
+      .catch(() => { /* keep the fallback; the dashboard still renders */ });
+    return () => { active = false; };
+  }, []);
 
   const handleDownload = async () => {
     if (!user) {
@@ -177,10 +204,11 @@ export default function Dashboard() {
 
   const doneCount = [github, resume, portfolio].filter(Boolean).length;
   const hasAny = doneCount > 0;
-  const overallScore = careerScore(github, resume, portfolio);
+  const overallScore = careerScore(github, resume, portfolio, config.weights);
   const radarData = buildRadarData(github, resume, portfolio);
   const barData = buildBarData(github, resume, portfolio);
-  const actions = buildActions(github, resume, portfolio);
+  // Ranked by each recommendation's own priority, not by array position.
+  const actions = collectActions(github, resume, portfolio).slice(0, 6);
 
   return (
     <AppShell>
@@ -202,7 +230,7 @@ export default function Dashboard() {
               />
               <div>
                 <p className="text-slate-500 text-xs uppercase tracking-wider mb-1">Overall Rating</p>
-                <h2 className="text-xl font-bold text-white">{hasAny ? careerLabel(overallScore) : 'No analyses yet'}</h2>
+                <h2 className="text-xl font-bold text-white">{hasAny ? careerLabel(overallScore, config.labels) : 'No analyses yet'}</h2>
                 <p className="text-slate-400 text-sm mt-1">
                   {doneCount} of 3 modules analyzed
                 </p>
@@ -457,7 +485,7 @@ export default function Dashboard() {
             <div className="flex items-center gap-2 mb-5">
               <Lightbulb size={15} className="text-yellow-400" />
               <h3 className="text-base font-semibold text-white">Priority Actions</h3>
-              <span className="text-xs text-slate-600 ml-1">— lowest-scoring module first</span>
+              <span className="text-xs text-slate-600 ml-1">— highest impact first</span>
             </div>
             <div className="grid sm:grid-cols-2 gap-3">
               {actions.map((a, i) => (
@@ -469,9 +497,14 @@ export default function Dashboard() {
                   className="flex items-start gap-3 bg-slate-800/50 rounded-xl px-4 py-3"
                 >
                   <span className={`text-xs font-medium border rounded-full px-2 py-0.5 flex-shrink-0 mt-0.5 ${BADGE_COLORS[a.color]}`}>
-                    {a.label}
+                    {a.module}
                   </span>
-                  <p className="text-sm text-slate-300 leading-relaxed">{a.text}</p>
+                  <div className="min-w-0">
+                    <p className="text-sm text-slate-300 leading-relaxed">{a.recommendation}</p>
+                    <p className="text-[11px] text-slate-600 mt-1 uppercase tracking-wider">
+                      {a.priority} priority{a.conditional ? ' · conditional' : ''}
+                    </p>
+                  </div>
                 </motion.div>
               ))}
             </div>

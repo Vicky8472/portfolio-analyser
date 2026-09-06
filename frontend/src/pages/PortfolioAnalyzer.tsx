@@ -1,36 +1,16 @@
 import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Globe, CheckCircle, AlertCircle, Lightbulb, ArrowRight, Link, Image, FileText, Tag } from 'lucide-react';
+import { Globe, AlertCircle, ArrowRight, Link, Image, FileText, Tag, Info, Briefcase } from 'lucide-react';
 import AppShell from '../components/AppShell';
 import ScoreRing from '../components/ScoreRing';
+import {
+  EvidenceNotes, IssueIcon, IssueList, Panel, RecommendationIcon, RecommendationList,
+  StrengthIcon, StrengthList,
+} from '../components/Findings';
 import { api } from '../services/api';
 import { savePortfolio, loadPortfolio } from '../utils/analysisStore';
-
-interface PortfolioMeta {
-  title: string;
-  word_count: number;
-  image_count: number;
-  images_missing_alt: number;
-  has_nav: boolean;
-  html_lang: string;
-  og_tags: Record<string, string>;
-  link_count: number;
-}
-
-interface PortfolioResult {
-  overallScore: number;
-  uxScore: number;
-  accessibilityScore: number;
-  seoScore: number;
-  contentScore: number;
-  summary: string;
-  strengths: string[];
-  issues: string[];
-  suggestions: string[];
-  url: string;
-  meta: PortfolioMeta;
-}
+import type { PortfolioResult } from '../types';
 
 const LOADING_STEPS = [
   'Fetching your portfolio…',
@@ -39,7 +19,8 @@ const LOADING_STEPS = [
   'Running AI content review…',
 ];
 
-function scoreColor(s: number) {
+function scoreColor(s: number | null) {
+  if (s === null) return '#334155';
   if (s >= 75) return '#34d399';
   if (s >= 50) return '#60a5fa';
   if (s >= 25) return '#f59e0b';
@@ -65,7 +46,7 @@ export default function PortfolioAnalyzer() {
 
   const [url, setUrl] = useState(stored?.url ?? '');
   const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'error'>(stored ? 'success' : 'idle');
-  const [result, setResult] = useState<PortfolioResult | null>(stored as PortfolioResult | null);
+  const [result, setResult] = useState<PortfolioResult | null>(stored);
   const [error, setError] = useState('');
   const [step, setStep] = useState(0);
 
@@ -85,7 +66,7 @@ export default function PortfolioAnalyzer() {
     try {
       const data = await api.analyzePortfolio(trimmed) as PortfolioResult;
       savePortfolio(data);
-      setResult(data);
+      setResult(loadPortfolio() ?? data);
       setStatus('success');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Analysis failed. Please try again.');
@@ -110,7 +91,7 @@ export default function PortfolioAnalyzer() {
             </div>
             <div>
               <h1 className={isIdle ? 'text-3xl font-bold text-white' : 'text-2xl font-bold text-white'}>Portfolio Analyzer</h1>
-              <p className={isIdle ? 'text-slate-400 text-base mt-1' : 'text-slate-400 text-sm'}>AI-powered UX, accessibility, SEO and content review</p>
+              <p className={isIdle ? 'text-slate-400 text-base mt-1' : 'text-slate-400 text-sm'}>Evidence-based review of structure, accessibility, SEO and developer career presentation</p>
             </div>
           </div>
         </div>
@@ -219,23 +200,89 @@ export default function PortfolioAnalyzer() {
                 </div>
                 <div className="text-right flex-shrink-0">
                   <span className="text-3xl font-black" style={{ color: scoreColor(result.overallScore) }}>
-                    {result.overallScore}
+                    {result.overallScore ?? 'n/a'}
                   </span>
                   <span className="text-slate-500 text-lg"> / 100</span>
                 </div>
               </div>
+
+              {/* Technical/web quality and career presentation are weighted
+                  equally, so SEO and accessibility cannot dominate the score
+                  of what is fundamentally a career portfolio. */}
+              <p className="text-[11px] uppercase tracking-wider text-slate-500 mb-4">
+                Technical &amp; web quality
+              </p>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-6 justify-items-center">
-                <ScoreRing score={result.uxScore} label="UX Design" color={scoreColor(result.uxScore)} />
+                <ScoreRing
+                  score={result.uxScore}
+                  label="Structure"
+                  color={scoreColor(result.uxScore)}
+                  title="Navigation and heading structure. Visual design is not measured — DevInsight fetches HTML only and does not render the page."
+                />
                 <ScoreRing score={result.accessibilityScore} label="Accessibility" color={scoreColor(result.accessibilityScore)} />
                 <ScoreRing score={result.seoScore} label="SEO" color={scoreColor(result.seoScore)} />
-                <ScoreRing score={result.contentScore} label="Content" color={scoreColor(result.contentScore)} />
+                <ScoreRing
+                  score={result.contentScore}
+                  label="Content"
+                  color={scoreColor(result.contentScore)}
+                  title={result.contentScore === null ? 'Page text could not be extracted, so content was not scored' : undefined}
+                />
               </div>
+
+              <p className="text-[11px] uppercase tracking-wider text-slate-500 mt-7 mb-4">
+                Developer career presentation
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-6 justify-items-center">
+                <ScoreRing
+                  score={result.careerScore}
+                  label="Career Presentation"
+                  color={scoreColor(result.careerScore)}
+                  title={result.careerScore === null ? 'Page content could not be read, so career presentation was not evaluated' : undefined}
+                />
+                <div className="sm:col-span-3 col-span-1 w-full">
+                  {result.careerFindings.length > 0 ? (
+                    <ul className="space-y-2">
+                      {result.careerFindings.map((f, i) => (
+                        <li key={i} className="flex items-start gap-2.5 text-sm text-slate-300">
+                          <Briefcase size={14} className="text-emerald-500 flex-shrink-0 mt-0.5" />
+                          {f}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-sm text-slate-500">
+                      {result.contentAvailable
+                        ? 'No career-presentation observations were recorded.'
+                        : 'Not evaluated — the page content could not be read.'}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <p className="mt-6 text-[11px] text-slate-600 text-center">
+                Visual design, colour, typography and responsiveness are not evaluated —
+                DevInsight fetches HTML and does not render the page.
+              </p>
               {result.summary && (
-                <p className="mt-6 text-slate-400 text-sm leading-relaxed border-t border-slate-800 pt-5">
+                <p className="mt-4 text-slate-400 text-sm leading-relaxed border-t border-slate-800 pt-5">
                   {result.summary}
                 </p>
               )}
             </div>
+
+            {/* Client-rendered site: state the limitation instead of scoring
+                an empty shell as "thin content". */}
+            {!result.contentAvailable && (
+              <div className="flex items-start gap-3 bg-amber-500/10 border border-amber-500/25 rounded-2xl px-5 py-4">
+                <Info size={16} className="text-amber-400 flex-shrink-0 mt-0.5" />
+                <div className="text-sm text-amber-200/90 leading-relaxed">
+                  <p className="font-semibold text-amber-300 mb-1">Content could not be inspected</p>
+                  This site renders its content with JavaScript, so only the initial HTML shell
+                  was available. Content and career presentation were <strong>not</strong> scored.
+                  This is a limitation of DevInsight, not a finding about your portfolio.
+                </div>
+              </div>
+            )}
 
             {/* Page Metadata */}
             {result.meta && (
@@ -283,75 +330,31 @@ export default function PortfolioAnalyzer() {
 
             <div className="grid md:grid-cols-2 gap-6">
               {/* Issues */}
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
-                <div className="flex items-center gap-2 mb-4">
-                  <AlertCircle size={15} className="text-red-400" />
-                  <h3 className="text-base font-semibold text-white">Issues Found</h3>
-                </div>
-                <ul className="space-y-3">
-                  {result.issues.map((item, i) => (
-                    <motion.li
-                      key={i}
-                      initial={{ opacity: 0, x: -10 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ delay: i * 0.07 }}
-                      className="flex items-start gap-2.5 text-sm text-slate-300"
-                    >
-                      <div className="w-1.5 h-1.5 rounded-full bg-red-400 flex-shrink-0 mt-1.5" />
-                      {item}
-                    </motion.li>
-                  ))}
-                </ul>
-              </div>
+              <Panel icon={<IssueIcon />} title="Issues Found">
+                <IssueList
+                  items={result.issues}
+                  emptyText={result.contentAvailable
+                    ? 'No issues detected from the measured page data.'
+                    : 'Page content could not be read, so no content issues are being claimed.'}
+                />
+              </Panel>
 
-              {/* Strengths */}
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
-                <div className="flex items-center gap-2 mb-4">
-                  <CheckCircle size={15} className="text-emerald-400" />
-                  <h3 className="text-base font-semibold text-white">Strengths</h3>
-                </div>
-                <ul className="space-y-3">
-                  {result.strengths.map((item, i) => (
-                    <motion.li
-                      key={i}
-                      initial={{ opacity: 0, x: -10 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ delay: i * 0.07 }}
-                      className="flex items-start gap-2.5 text-sm text-slate-300"
-                    >
-                      <CheckCircle size={14} className="text-emerald-500 flex-shrink-0 mt-0.5" />
-                      {item}
-                    </motion.li>
-                  ))}
-                </ul>
-              </div>
+              <Panel icon={<StrengthIcon />} title="Strengths">
+                <StrengthList
+                  items={result.strengths}
+                  emptyText="No strengths could be established from the available evidence."
+                />
+              </Panel>
             </div>
 
-            {/* Suggestions */}
-            {result.suggestions?.length > 0 && (
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
-                <div className="flex items-center gap-2 mb-4">
-                  <Lightbulb size={15} className="text-yellow-400" />
-                  <h3 className="text-base font-semibold text-white">Recommendations</h3>
-                </div>
-                <ul className="space-y-3">
-                  {result.suggestions.map((item, i) => (
-                    <motion.li
-                      key={i}
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: i * 0.07 }}
-                      className="flex items-start gap-3 bg-slate-800/50 rounded-xl px-4 py-3 text-sm text-slate-300"
-                    >
-                      <span className="text-xs text-slate-500 font-mono bg-slate-800 rounded px-1.5 py-0.5 flex-shrink-0 mt-0.5">
-                        {String(i + 1).padStart(2, '0')}
-                      </span>
-                      {item}
-                    </motion.li>
-                  ))}
-                </ul>
-              </div>
-            )}
+            <Panel icon={<RecommendationIcon />} title="Recommendations">
+              <RecommendationList
+                items={result.suggestions}
+                emptyText="No significant issue detected for this portfolio."
+              />
+            </Panel>
+
+            <EvidenceNotes notes={result.evidenceNotes} />
           </motion.div>
         )}
       </AnimatePresence>

@@ -1,26 +1,16 @@
 import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { FileText, CheckCircle, AlertCircle, Lightbulb, Star, ArrowRight } from 'lucide-react';
+import { FileText, AlertCircle, ArrowRight, ChevronDown } from 'lucide-react';
 import AppShell from '../components/AppShell';
 import ScoreRing from '../components/ScoreRing';
 import UploadZone from '../components/UploadZone';
+import {
+  EvidenceNotes, Panel, RecommendationIcon, RecommendationList, StrengthIcon, StrengthList,
+} from '../components/Findings';
 import { api } from '../services/api';
 import { saveResume, loadResume } from '../utils/analysisStore';
-
-interface ResumeResult {
-  overallScore: number;
-  atsScore: number;
-  technicalScore: number;
-  readabilityScore: number;
-  grammarScore: number;
-  summary: string;
-  strengths: string[];
-  improvements: string[];
-  missingKeywords: string[];
-  suggestions: { section: string; before: string; after: string }[];
-  filename: string;
-}
+import type { ResumeResult } from '../types';
 
 const LOADING_STEPS = [
   'Reading your resume…',
@@ -29,7 +19,8 @@ const LOADING_STEPS = [
   'Generating AI suggestions…',
 ];
 
-function scoreColor(s: number) {
+function scoreColor(s: number | null) {
+  if (s === null) return '#334155';
   if (s >= 75) return '#34d399';
   if (s >= 50) return '#60a5fa';
   if (s >= 25) return '#f59e0b';
@@ -43,9 +34,14 @@ export default function ResumeAnalyzer() {
 
   const [file, setFile] = useState<File | null>(null);
   const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'error'>(stored ? 'success' : 'idle');
-  const [result, setResult] = useState<ResumeResult | null>(stored as ResumeResult | null);
+  const [result, setResult] = useState<ResumeResult | null>(stored);
   const [error, setError] = useState('');
   const [step, setStep] = useState(0);
+  // Optional targeting. Without these the backend will not call any keyword
+  // objectively "missing" — there is no standard to be missing against.
+  const [targetRole, setTargetRole] = useState('');
+  const [jobDescription, setJobDescription] = useState('');
+  const [showTargeting, setShowTargeting] = useState(false);
 
   useEffect(() => {
     if (status !== 'loading') return;
@@ -60,9 +56,9 @@ export default function ResumeAnalyzer() {
     setError('');
     setResult(null);
     try {
-      const data = await api.analyzeResume(file) as ResumeResult;
+      const data = await api.analyzeResume(file, { targetRole, jobDescription }) as ResumeResult;
       saveResume(data);
-      setResult(data);
+      setResult(loadResume() ?? data);
       setStatus('success');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Analysis failed. Please try again.');
@@ -83,7 +79,7 @@ export default function ResumeAnalyzer() {
             </div>
             <div>
               <h1 className={isIdle ? 'text-3xl font-bold text-white' : 'text-2xl font-bold text-white'}>Resume Analyzer</h1>
-              <p className={isIdle ? 'text-slate-400 text-base mt-1' : 'text-slate-400 text-sm'}>AI-powered ATS scoring, keyword gaps, and rewrite suggestions</p>
+              <p className={isIdle ? 'text-slate-400 text-base mt-1' : 'text-slate-400 text-sm'}>Parseability scoring, evidence-based keyword gaps and fact-preserving rewrites</p>
             </div>
           </div>
         </div>
@@ -97,14 +93,54 @@ export default function ResumeAnalyzer() {
             disabled={status === 'loading'}
           />
           {file && status !== 'loading' && status !== 'success' && (
-            <motion.button
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              onClick={handleAnalyse}
-              className="mt-4 w-full bg-violet-600 hover:bg-violet-500 text-white font-semibold py-3 rounded-xl transition-colors flex items-center justify-center gap-2"
-            >
-              Analyse Resume <ArrowRight size={16} />
-            </motion.button>
+            <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
+              {/* Optional targeting. Collapsed by default so the default flow
+                  is unchanged; supplying it is what unlocks real keyword gaps. */}
+              <button
+                type="button"
+                onClick={() => setShowTargeting(v => !v)}
+                className="mt-4 w-full flex items-center justify-between text-left bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 hover:border-slate-700 transition-colors"
+              >
+                <span className="text-sm text-slate-300">
+                  Target a specific role <span className="text-slate-500">(optional)</span>
+                </span>
+                <ChevronDown
+                  size={16}
+                  className={`text-slate-500 transition-transform ${showTargeting ? 'rotate-180' : ''}`}
+                />
+              </button>
+
+              {showTargeting && (
+                <div className="mt-3 space-y-3 bg-slate-900 border border-slate-800 rounded-xl p-4">
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    Without a target role or job description, DevInsight will not label any
+                    keyword as “missing” — there would be nothing to be missing against. Add a
+                    job description to get a real, evidence-based gap analysis.
+                  </p>
+                  <input
+                    type="text"
+                    value={targetRole}
+                    onChange={(e) => setTargetRole(e.target.value)}
+                    placeholder="Target role, e.g. Backend Engineer"
+                    className="w-full bg-slate-950 border border-slate-700 text-white placeholder-slate-600 rounded-lg py-2.5 px-3 text-sm focus:outline-none focus:border-violet-500 transition-colors"
+                  />
+                  <textarea
+                    value={jobDescription}
+                    onChange={(e) => setJobDescription(e.target.value)}
+                    placeholder="Paste the job description here (optional)"
+                    rows={5}
+                    className="w-full bg-slate-950 border border-slate-700 text-white placeholder-slate-600 rounded-lg py-2.5 px-3 text-sm focus:outline-none focus:border-violet-500 transition-colors resize-y"
+                  />
+                </div>
+              )}
+
+              <button
+                onClick={handleAnalyse}
+                className="mt-4 w-full bg-violet-600 hover:bg-violet-500 text-white font-semibold py-3 rounded-xl transition-colors flex items-center justify-center gap-2"
+              >
+                Analyse Resume <ArrowRight size={16} />
+              </button>
+            </motion.div>
           )}
         </div>
 
@@ -175,76 +211,76 @@ export default function ResumeAnalyzer() {
                 </div>
                 <div className="text-right flex-shrink-0">
                   <span className="text-3xl font-black" style={{ color: scoreColor(result.overallScore) }}>
-                    {result.overallScore}
+                    {result.overallScore ?? 'n/a'}
                   </span>
                   <span className="text-slate-500 text-lg"> / 100</span>
                 </div>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-6 justify-items-center">
-                <ScoreRing score={result.atsScore} label="ATS Score" color={scoreColor(result.atsScore)} />
+              <div className={`grid grid-cols-2 gap-6 justify-items-center ${result.hasJobDescription ? 'sm:grid-cols-5' : 'sm:grid-cols-4'}`}>
+                <ScoreRing
+                  score={result.atsScore}
+                  label="ATS Content"
+                  color={scoreColor(result.atsScore)}
+                  title="Text extractability, findable contact details and recognisable section headings. Does not measure fonts, columns or any specific ATS vendor's behaviour."
+                />
                 <ScoreRing score={result.technicalScore} label="Technical" color={scoreColor(result.technicalScore)} />
                 <ScoreRing score={result.readabilityScore} label="Readability" color={scoreColor(result.readabilityScore)} />
-                <ScoreRing score={result.grammarScore} label="Grammar" color={scoreColor(result.grammarScore)} />
+                <ScoreRing
+                  score={result.grammarScore}
+                  label="Grammar"
+                  color={scoreColor(result.grammarScore)}
+                  title={result.grammarScore === null ? 'No concrete language issues could be identified, so no grammar score was claimed' : undefined}
+                />
+                {result.hasJobDescription && (
+                  <ScoreRing score={result.jdCoverageScore} label="JD Coverage" color={scoreColor(result.jdCoverageScore)} />
+                )}
               </div>
+              <p className="mt-5 text-[11px] text-slate-600 text-center">
+                “{result.atsScoreLabel}” measures parseable content only — not visual layout,
+                fonts or columns.
+              </p>
+              {result.notDetectedSections.length > 0 && (
+                <p className="mt-2 text-[11px] text-slate-600 text-center">
+                  Sections not detected: {result.notDetectedSections.join(', ')}. They may still
+                  exist under non-standard headings.
+                </p>
+              )}
               {result.summary && (
-                <p className="mt-6 text-slate-400 text-sm leading-relaxed border-t border-slate-800 pt-5">
+                <p className="mt-4 text-slate-400 text-sm leading-relaxed border-t border-slate-800 pt-5">
                   {result.summary}
                 </p>
               )}
             </div>
 
             <div className="grid md:grid-cols-2 gap-6">
-              {/* Improvements */}
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
-                <div className="flex items-center gap-2 mb-4">
-                  <Lightbulb size={16} className="text-yellow-400" />
-                  <h3 className="text-base font-semibold text-white">Improvements</h3>
-                </div>
-                <ul className="space-y-3">
-                  {result.improvements.map((item, i) => (
-                    <motion.li
-                      key={i}
-                      initial={{ opacity: 0, x: -10 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ delay: i * 0.07 }}
-                      className="flex items-start gap-2.5 text-sm text-slate-300"
-                    >
-                      <div className="w-5 h-5 rounded-full border border-slate-700 flex items-center justify-center flex-shrink-0 mt-0.5">
-                        <span className="text-xs text-slate-500">{i + 1}</span>
-                      </div>
-                      {item}
-                    </motion.li>
-                  ))}
-                </ul>
-              </div>
+              <Panel icon={<RecommendationIcon />} title="Recommendations">
+                <RecommendationList
+                  items={result.improvements}
+                  emptyText="No significant issue detected in this resume."
+                />
+              </Panel>
 
-              {/* Strengths */}
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
-                <div className="flex items-center gap-2 mb-4">
-                  <Star size={16} className="text-emerald-400" />
-                  <h3 className="text-base font-semibold text-white">Strengths</h3>
-                </div>
-                <ul className="space-y-3">
-                  {result.strengths.map((item, i) => (
-                    <motion.li
-                      key={i}
-                      initial={{ opacity: 0, x: -10 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ delay: i * 0.07 }}
-                      className="flex items-start gap-2.5 text-sm text-slate-300"
-                    >
-                      <CheckCircle size={15} className="text-emerald-500 flex-shrink-0 mt-0.5" />
-                      {item}
-                    </motion.li>
-                  ))}
-                </ul>
-              </div>
+              <Panel icon={<StrengthIcon />} title="Strengths">
+                <StrengthList
+                  items={result.strengths}
+                  emptyText="No strengths could be established from the extracted text."
+                />
+              </Panel>
             </div>
 
-            {/* Missing Keywords */}
-            {result.missingKeywords?.length > 0 && (
+            {/* Three distinct concepts, deliberately never merged:
+                1. terms the job description asks for and the resume lacks
+                2. terms worth surfacing IF the experience is real
+                3. genuine skill gaps, only shown when a target exists       */}
+            {result.missingKeywords.length > 0 && (
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
-                <h3 className="text-base font-semibold text-white mb-4">Missing Keywords</h3>
+                <h3 className="text-base font-semibold text-white mb-1">
+                  Job description terms not found in your resume
+                </h3>
+                <p className="text-xs text-slate-500 mb-4">
+                  Checked literally against your resume text. This says the term is absent from
+                  the document — not that you lack the skill.
+                </p>
                 <div className="flex flex-wrap gap-2">
                   {result.missingKeywords.map((kw, i) => (
                     <motion.span
@@ -261,12 +297,60 @@ export default function ResumeAnalyzer() {
               </div>
             )}
 
-            {/* Before / After suggestions */}
-            {result.suggestions?.length > 0 && (
+            {result.keywordSuggestions.length > 0 && (
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
-                <h3 className="text-base font-semibold text-white mb-5">Rewrite Suggestions</h3>
+                <h3 className="text-base font-semibold text-white mb-1">Keyword suggestions</h3>
+                <p className="text-xs text-slate-500 mb-4">
+                  Terms that could strengthen your resume <span className="text-amber-400/80">if
+                  they reflect work you have actually done</span>. Never add something you cannot
+                  speak to in an interview.
+                </p>
+                <ul className="space-y-2.5">
+                  {result.keywordSuggestions.map((k, i) => (
+                    <li key={i} className="flex items-start gap-3 text-sm">
+                      <span className="bg-amber-500/10 border border-amber-500/25 text-amber-300 text-xs px-2.5 py-1 rounded-full flex-shrink-0">
+                        {k.term}
+                      </span>
+                      {k.reason && <span className="text-slate-400 text-xs mt-1">{k.reason}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {result.skillsToConsiderLearning.length > 0 && (
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
+                <h3 className="text-base font-semibold text-white mb-1">Skills worth learning</h3>
+                <p className="text-xs text-slate-500 mb-4">
+                  Based on {result.targetRole ? `your target role (${result.targetRole})` : 'the job description you supplied'}.
+                  These are learning suggestions — do not add them to your resume until you have
+                  the experience.
+                </p>
+                <ul className="space-y-2.5">
+                  {result.skillsToConsiderLearning.map((s, i) => (
+                    <li key={i} className="flex items-start gap-3 text-sm">
+                      <span className="bg-blue-500/10 border border-blue-500/25 text-blue-300 text-xs px-2.5 py-1 rounded-full flex-shrink-0">
+                        {s.skill}
+                      </span>
+                      {s.reason && <span className="text-slate-400 text-xs mt-1">{s.reason}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {/* Before / After rewrites. Every "before" was verified verbatim
+                against the uploaded file, and any rewrite that introduced a
+                number absent from the source was discarded server-side. */}
+            {result.rewrites.length > 0 && (
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
+                <h3 className="text-base font-semibold text-white mb-1">Rewrite Suggestions</h3>
+                <p className="text-xs text-slate-500 mb-5">
+                  Wording only. Every “before” is quoted verbatim from your file, and rewrites
+                  that invented facts or numbers were rejected automatically.
+                </p>
                 <div className="space-y-5">
-                  {result.suggestions.map((s, i) => (
+                  {result.rewrites.map((s, i) => (
                     <motion.div
                       key={i}
                       initial={{ opacity: 0, y: 10 }}
@@ -292,6 +376,8 @@ export default function ResumeAnalyzer() {
                 </div>
               </div>
             )}
+
+            <EvidenceNotes notes={result.evidenceNotes} />
           </motion.div>
         )}
       </AnimatePresence>
